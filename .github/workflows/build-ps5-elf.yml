@@ -1,0 +1,44 @@
+name: Build Native PS5 ELF (FW 14.42)
+
+on:
+  push:
+    paths:
+      - 'mods/LeonidaHustle_elf.cpp'
+      - '.github/workflows/build-ps5-elf.yml'
+  workflow_dispatch:
+
+jobs:
+  build-elf:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Clang & LLD
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm curl jq unzip
+
+      - name: Download Latest ps5-payload-dev SDK (FW 14.42)
+        run: |
+          URL=$(curl -s https://github.com | jq -r '.assets[] | select(.name | endswith(".zip") or endswith(".tar.gz")) | .browser_download_url' | head -n 1)
+          echo "Downloading SDK: $URL"
+          curl -L "$URL" -o sdk_archive
+          mkdir -p /tmp/ps5sdk
+          if [[ "$URL" == *.zip ]]; then
+            unzip -q sdk_archive -d /tmp/ps5sdk
+          else
+            tar -xzf sdk_archive -C /tmp/ps5sdk
+          fi
+          SDK_DIR=$(find /tmp/ps5sdk -maxdepth 2 -name "prospero-clang" -exec dirname {} \; | head -n 1)
+          echo "PS5_PAYLOAD_SDK=$(dirname "$SDK_DIR")" >> $GITHUB_ENV
+          echo "$SDK_DIR" >> $GITHUB_PATH
+
+      - name: Compile LeonidaHustle.elf
+        run: |
+          prospero-clang++ -O2 -std=c++17 mods/LeonidaHustle_elf.cpp -o LeonidaHustle.elf -lScePad -lkernel
+
+      - name: Upload LeonidaHustle.elf Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LeonidaHustle-PS5-ELF
+          path: LeonidaHustle.elf
