@@ -31,11 +31,10 @@ jobs:
           echo "PS5_PAYLOAD_SDK=$PS5_PAYLOAD_SDK" >> $GITHUB_ENV
           echo "$PS5_PAYLOAD_SDK/bin" >> $GITHUB_PATH
 
-      - name: Compile LeonidaHustle.elf
+      - name: Compile LeonidaHustle.elf (Official SDK Flags)
         run: |
-          CXX=$(find "$PS5_PAYLOAD_SDK" -name "*clang++*" | head -n 1)
-          echo "Using compiler: $CXX"
-          "$CXX" -O2 -std=c++17 mods/LeonidaHustle_elf.cpp -o LeonidaHustle.elf
+          cat sdk_src/samples/hello_world/Makefile || true
+          "$PS5_PAYLOAD_SDK/bin/prospero-clang++" -O2 -std=c++17 mods/LeonidaHustle_elf.cpp -o LeonidaHustle.elf -lkernel_web
 
       - name: Upload LeonidaHustle.elf Artifact
         uses: actions/upload-artifact@v4
