@@ -1,0 +1,19 @@
+name: Build PS5 ASI Mod
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile LeonidaHustle.asi
+        run: |
+          g++ -shared -O2 -std=c++17 mods/LeonidaHustle.cpp -o LeonidaHustle.asi -static-libgcc -static-libstdc++
+      - name: Upload ASI Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LeonidaHustle-ASI
+          path: LeonidaHustle.asi
