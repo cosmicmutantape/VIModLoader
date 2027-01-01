@@ -7,15 +7,16 @@
 #include <fcntl.h>
 #include <time.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 
-// Dynamic PS5 libScePad & Kernel linking (zero static .so link errors)
-extern int sceKernelLoadStartModule(const char* path, size_t args, const void* argp, uint32_t flags, void* opt, int* res);
-extern int sceKernelDlsym(int handle, const char* symbol, void** addr);
-
-typedef int (*scePadInit_t)(void);
-typedef int (*scePadOpen_t)(int userId, int type, int index, const void* param);
-typedef int (*scePadReadState_t)(int handle, void* data);
-typedef int (*sceUserServiceGetInitialUser_t)(int* userId);
+#define PS5DBG_PORT 744
+#define CMD_MAGIC 0xFFAABBCC
+#define CMD_PROC_LIST 0xBDAA0001
+#define CMD_PROC_READ 0xBDAA0002
+#define CMD_PROC_MAPS 0xBDAA0004
+#define SCEP_PAD_OFFSET 0x244D0ULL
 
 #define PAD_L1 0x00000400
 #define PAD_R1 0x00000800
@@ -23,13 +24,6 @@ typedef int (*sceUserServiceGetInitialUser_t)(int* userId);
 #define PAD_RIGHT 0x00000020
 #define PAD_DOWN 0x00000040
 #define PAD_LEFT 0x00000080
-
-struct ScePadData {
-    uint32_t buttons;
-    uint8_t lx, ly, rx, ry;
-    uint8_t l2, r2;
-    uint8_t pad[64];
-};
 
 struct OrbisNotificationRequest {
     int type;
@@ -60,6 +54,90 @@ static void Ps5Notify(const char* text) {
     }
 }
 
+// ============================================================================
+// Direct Local ps5debug NG Bridge (127.0.0.1:744 -> eboot.bin / libScePad.sprx)
+// ============================================================================
+static int ConnectDbg(void) {
+    int sock = socket(AF_INET, SOCK_STREAM, 0);
+    if (sock < 0) return -1;
+    struct timeval tv = { 1, 0 };
+    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(PS5DBG_PORT);
+    inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+    if (connect(sock, (struct sockaddr*)&addr, sizeof(addr)) != 0) {
+        close(sock);
+        return -1;
+    }
+    return sock;
+}
+
+static size_t DbgQuery(uint32_t cmd, const void* payload, uint32_t plen, uint8_t* out, size_t max_out) {
+    int sock = ConnectDbg();
+    if (sock < 0) return 0;
+    uint32_t hdr[3] = { CMD_MAGIC, cmd, plen };
+    send(sock, hdr, sizeof(hdr), 0);
+    if (plen > 0 && payload) send(sock, payload, plen, 0);
+    size_t total = 0;
+    while (total < max_out) {
+        ssize_t n = recv(sock, out + total, max_out - total, 0);
+        if (n <= 0) break;
+        total += (size_t)n;
+    }
+    close(sock);
+    return total;
+}
+
+static uint32_t FindGamePid(void) {
+    static uint8_t buf[65536];
+    size_t n = DbgQuery(CMD_PROC_LIST, NULL, 0, buf, sizeof(buf));
+    if (n < 40) return 0;
+    for (size_t i = 4; i + 36 <= n; i++) {
+        if (memcmp(buf + i, "eboot.bin\0", 10) == 0) {
+            uint32_t pid = 0;
+            memcpy(&pid, buf + i + 32, 4);
+            return pid;
+        }
+    }
+    return 0;
+}
+
+static uint64_t FindLibScePadBase(uint32_t pid) {
+    static uint8_t maps[524288];
+    size_t n = DbgQuery(CMD_PROC_MAPS, &pid, 4, maps, sizeof(maps));
+    if (n < 64) return 0;
+    for (size_t i = 8; i + 58 <= n; i += 58) {
+        if (strstr((const char*)(maps + i), "libScePad.sprx") != NULL) {
+            uint64_t start = 0;
+            memcpy(&start, maps + i + 32, 8);
+            return start;
+        }
+    }
+    return 0;
+}
+
+static uint32_t ReadLiveButtons(uint32_t pid, uint64_t pad_addr) {
+    struct __attribute__((packed)) {
+        uint32_t pid;
+        uint64_t addr;
+        uint32_t len;
+    } req = { pid, pad_addr, 4 };
+    uint8_t resp[32];
+    size_t n = DbgQuery(CMD_PROC_READ, &req, sizeof(req), resp, sizeof(resp));
+    if (n < 4) return 0;
+    uint32_t buttons = 0;
+    if (n >= 8) memcpy(&buttons, resp + 4, 4);
+    else memcpy(&buttons, resp, 4);
+    return buttons;
+}
+
+// ============================================================================
+// Standalone Leonida Hustle State (/data/leonida_hustle/save.ini)
+// 100% Isolated from Jason & Lucia's Story Mode Save
+// ============================================================================
 struct BusinessState {
     int clean_cash;
     int dirty_cash;
@@ -76,12 +154,19 @@ struct BusinessState {
     int quality; // 50..100%
     int dealers;
     int dealer_stock;
+    int persona_idx; // 0: Street Runner, 1: Port Boss, 2: Vice Syndicate Kingpin
 };
 
-static struct BusinessState g_Biz = { 1500, 0, 0, 0, 0, 1, 15, 15, 0, 0, 0, 0, 65, 0, 0 };
+static struct BusinessState g_Biz = { 1500, 0, 0, 0, 0, 1, 15, 15, 0, 0, 0, 0, 65, 0, 0, 0 };
 static const char* SAVE_DIR = "/data/leonida_hustle";
 static const char* SAVE_FILE = "/data/leonida_hustle/save.ini";
 static const char* BAK_FILE = "/data/leonida_hustle/save.bak";
+
+static const char* PersonaTitle(int p) {
+    if (p == 0) return "Vice Side Hustler";
+    if (p == 1) return "Port Gellhorn Operator";
+    return "Vice City Syndicate Boss";
+}
 
 static const char* RankName(int r) {
     switch (r) {
@@ -137,10 +222,10 @@ static void SaveBusiness(void) {
     fprintf(f,
         "clean_cash=%d\ndirty_cash=%d\nrevenue=%d\nexpenses=%d\nxp=%d\nrank=%d\n"
         "reputation=%d\nsupplier_trust=%d\nheat=%d\nraw_units=%d\nmixer_units=%d\n"
-        "packed_units=%d\nquality=%d\ndealers=%d\ndealer_stock=%d\n",
+        "packed_units=%d\nquality=%d\ndealers=%d\ndealer_stock=%d\npersona_idx=%d\n",
         g_Biz.clean_cash, g_Biz.dirty_cash, g_Biz.revenue, g_Biz.expenses, g_Biz.xp, g_Biz.rank,
         g_Biz.reputation, g_Biz.supplier_trust, g_Biz.heat, g_Biz.raw_units, g_Biz.mixer_units,
-        g_Biz.packed_units, g_Biz.quality, g_Biz.dealers, g_Biz.dealer_stock);
+        g_Biz.packed_units, g_Biz.quality, g_Biz.dealers, g_Biz.dealer_stock, g_Biz.persona_idx);
     fclose(f);
 }
 
@@ -165,6 +250,7 @@ static void LoadBusiness(void) {
         sscanf(line, "quality=%d", &g_Biz.quality);
         sscanf(line, "dealers=%d", &g_Biz.dealers);
         sscanf(line, "dealer_stock=%d", &g_Biz.dealer_stock);
+        sscanf(line, "persona_idx=%d", &g_Biz.persona_idx);
     }
     fclose(f);
 }
@@ -195,24 +281,28 @@ static void ShowTabBanner(int tab) {
         int units = 10 + (g_Biz.rank * 4);
         int cost = units * UnitCost(tier);
         snprintf(msg, sizeof(msg),
-            "[1/5] SUPPLIER: %s\nL1+R1+Right: Buy %d %s ($%d Clean)",
+            "[1/6] PLUG: %s\nL1+R1+Right: Buy %d %s ($%d Clean)",
             FactionName(tier), units, ProductName(tier), cost);
     } else if (tab == 1) {
         snprintf(msg, sizeof(msg),
-            "[2/5] COOK & MIX LAB (Raw: %d | Qual: %d%%)\nL1+R1+Right: Mix & Pack Batch",
+            "[2/6] COOK & MIX LAB (Raw: %d | Qual: %d%%)\nL1+R1+Right: Mix & Pack Batch",
             g_Biz.raw_units, g_Biz.quality);
     } else if (tab == 2) {
         snprintf(msg, sizeof(msg),
-            "[3/5] STREET ORDERS (Packed: %d | Heat: %d/5)\nL1+R1+Right: Run Street Deal / Encounter",
+            "[3/6] STREET ORDERS (Packed: %d | Heat: %d/5)\nL1+R1+Right: Run Street Deal / Encounter",
             g_Biz.packed_units, g_Biz.heat);
     } else if (tab == 3) {
         snprintf(msg, sizeof(msg),
-            "[4/5] DEALERS (%d Active | Stock: %d)\nL1+R1+Right: Hire ($500) | Left: Give 5 Packs",
+            "[4/6] DEALERS (%d Active | Stock: %d)\nL1+R1+Right: Hire ($500) | Left: Supply 5 Packs",
             g_Biz.dealers, g_Biz.dealer_stock);
+    } else if (tab == 4) {
+        snprintf(msg, sizeof(msg),
+            "[5/6] TRAP HOUSE SAFE (Dirty: $%d)\nL1+R1+Right: Launder Cash (85%% Clean)",
+            g_Biz.dirty_cash);
     } else {
         snprintf(msg, sizeof(msg),
-            "[5/5] TRAP HOUSE SAFE (Dirty: $%d)\nL1+R1+Right: Launder Cash (85%% Clean)",
-            g_Biz.dirty_cash);
+            "[6/6] EMPIRE PERSONA: %s\nL1+R1+Right: Switch Boss Identity (Story Isolated)",
+            PersonaTitle(g_Biz.persona_idx));
     }
     Ps5Notify(msg);
 }
@@ -222,7 +312,6 @@ static void ExecuteTabAction(int tab) {
     char msg[256];
 
     if (tab == 0) {
-        // Order from Faction Supplier (with delayed/shorted event chance when trust is low)
         int units = 10 + (g_Biz.rank * 4);
         int cost = units * UnitCost(tier);
         if (g_Biz.clean_cash < cost) {
@@ -233,7 +322,7 @@ static void ExecuteTabAction(int tab) {
         int roll = rand() % 100;
         if (g_Biz.supplier_trust < 30 && roll < 15) {
             units -= 3;
-            snprintf(msg, sizeof(msg), "%s shorted the drop (-3 units)! Got %d raw units for $%d.", FactionName(tier), units, cost);
+            snprintf(msg, sizeof(msg), "%s shorted the drop (-3)! Got %d raw units (-$%d Clean).", FactionName(tier), units, cost);
         } else {
             snprintf(msg, sizeof(msg), "%s Drop Complete: +%d raw units & mixers (-$%d Clean).", FactionName(tier), units, cost);
         }
@@ -247,7 +336,6 @@ static void ExecuteTabAction(int tab) {
         Ps5Notify(msg);
 
     } else if (tab == 1) {
-        // Interactive Mix & Pack Batch
         if (g_Biz.raw_units < 2) {
             Ps5Notify("Need at least 2 raw units to cook & pack. Order from your Plug first!");
             return;
@@ -265,7 +353,6 @@ static void ExecuteTabAction(int tab) {
         Ps5Notify(msg);
 
     } else if (tab == 2) {
-        // Street Customer Order + Dynamic Encounters (Stick-Ups, Dirty Cops, Rival Interference)
         if (g_Biz.packed_units <= 0) {
             Ps5Notify("No packed product ready! Mix & pack at your Lab first.");
             return;
@@ -281,7 +368,7 @@ static void ExecuteTabAction(int tab) {
             g_Biz.expenses += hush;
             g_Biz.heat = 0;
             SaveBusiness();
-            snprintf(msg, sizeof(msg), "DIRTY COP SHAKEDOWN! Paid $%d hush cut. Police Attention cleared to 0/5.", hush);
+            snprintf(msg, sizeof(msg), "DIRTY COP SHAKEDOWN! Paid $%d hush cut. Heat cleared to 0/5.", hush);
             Ps5Notify(msg);
         } else if (roll < 18) {
             int lost = (g_Biz.packed_units > 0) ? 1 : 0;
@@ -304,7 +391,6 @@ static void ExecuteTabAction(int tab) {
         }
 
     } else if (tab == 3) {
-        // Hire Street Dealer
         if (g_Biz.clean_cash < 500) {
             Ps5Notify("Need $500 Clean Cash to recruit a Street Dealer.");
             return;
@@ -316,8 +402,7 @@ static void ExecuteTabAction(int tab) {
         snprintf(msg, sizeof(msg), "Recruited Street Dealer #%d!\nPress L1+R1+Left to supply them 5 packs.", g_Biz.dealers);
         Ps5Notify(msg);
 
-    } else {
-        // Launder Dirty Cash at Trap House Front
+    } else if (tab == 4) {
         if (g_Biz.dirty_cash <= 0) {
             Ps5Notify("No Dirty Cash to launder right now.");
             return;
@@ -328,6 +413,12 @@ static void ExecuteTabAction(int tab) {
         SaveBusiness();
         snprintf(msg, sizeof(msg), "Trap House Front: Laundered +$%d Clean Cash!\nTotal Clean Balance: $%d", clean, g_Biz.clean_cash);
         Ps5Notify(msg);
+
+    } else {
+        g_Biz.persona_idx = (g_Biz.persona_idx + 1) % 3;
+        SaveBusiness();
+        snprintf(msg, sizeof(msg), "Active Empire Identity: %s\n(Use Leonida Menu > Player Models to match look; Story Save Isolated)", PersonaTitle(g_Biz.persona_idx));
+        Ps5Notify(msg);
     }
 }
 
@@ -335,83 +426,71 @@ int main(void) {
     srand((unsigned int)time(NULL));
     LoadBusiness();
 
-    // Dynamically resolve PS5 libScePad & libSceUserService
-    int pad_mod = sceKernelLoadStartModule("/system/common/lib/libScePad.sprx", 0, NULL, 0, NULL, NULL);
-    int usr_mod = sceKernelLoadStartModule("/system/common/lib/libSceUserService.sprx", 0, NULL, 0, NULL, NULL);
-
-    scePadInit_t fnPadInit = NULL;
-    scePadOpen_t fnPadOpen = NULL;
-    scePadReadState_t fnPadReadState = NULL;
-    sceUserServiceGetInitialUser_t fnGetUser = NULL;
-
-    if (pad_mod >= 0) {
-        sceKernelDlsym(pad_mod, "scePadInit", (void**)&fnPadInit);
-        sceKernelDlsym(pad_mod, "scePadOpen", (void**)&fnPadOpen);
-        sceKernelDlsym(pad_mod, "scePadReadState", (void**)&fnPadReadState);
-    }
-    if (usr_mod >= 0) {
-        sceKernelDlsym(usr_mod, "sceUserServiceGetInitialUser", (void**)&fnGetUser);
-    }
-
-    int userId = 0;
-    if (fnGetUser) fnGetUser(&userId);
-    if (fnPadInit) fnPadInit();
-    int padHandle = (fnPadOpen) ? fnPadOpen(userId, 0, 0, NULL) : -1;
-
-    char banner[256];
-    snprintf(banner, sizeof(banner),
-        "Leonida Hustle Stage 1 Online! (Pad: %s)\nHold L1+R1 + D-Pad Up/Right/Left/Down",
-        (padHandle >= 0) ? "Ready" : "Active");
-    Ps5Notify(banner);
-
+    uint32_t game_pid = 0;
+    uint64_t pad_addr = 0;
     int tab = 0;
     uint32_t prev_buttons = 0;
     int tick = 0;
 
+    Ps5Notify("Leonida Hustle Stage 2 Active!\nHold L1+R1 + D-Pad Up/Right/Left/Down in GTA VI");
+
     while (true) {
-        usleep(50000); // 50ms responsive DualSense poll
+        usleep(40000); // 40ms (~25Hz live DualSense poll)
         tick++;
 
-        if (fnPadReadState && padHandle >= 0) {
-            struct ScePadData pdata;
-            memset(&pdata, 0, sizeof(pdata));
-            if (fnPadReadState(padHandle, &pdata) == 0) {
-                uint32_t b = pdata.buttons;
-                uint32_t just = b & ~prev_buttons;
-                prev_buttons = b;
-
-                bool combo = ((b & PAD_L1) && (b & PAD_R1));
-                if (combo && (just & PAD_UP)) {
-                    tab = (tab + 1) % 5;
-                    ShowTabBanner(tab);
-                } else if (combo && (just & PAD_RIGHT)) {
-                    ExecuteTabAction(tab);
-                } else if (combo && (just & PAD_LEFT)) {
-                    if (g_Biz.dealers <= 0) {
-                        Ps5Notify("Hire a Street Dealer first (Tab 4).");
-                    } else if (g_Biz.packed_units < 5) {
-                        Ps5Notify("Need at least 5 packed units in inventory.");
-                    } else {
-                        g_Biz.packed_units -= 5;
-                        g_Biz.dealer_stock += 5;
-                        SaveBusiness();
-                        char msg[192];
-                        snprintf(msg, sizeof(msg), "Supplied 5 packs to Dealers (Dealer Stock: %d)", g_Biz.dealer_stock);
+        // Auto-attach or re-attach to GTA VI (eboot.bin) via local ps5debug NG (744)
+        if (game_pid == 0 || pad_addr == 0) {
+            if (tick % 25 == 1) {
+                game_pid = FindGamePid();
+                if (game_pid != 0) {
+                    uint64_t base = FindLibScePadBase(game_pid);
+                    if (base != 0) {
+                        pad_addr = base + SCEP_PAD_OFFSET;
+                        char msg[256];
+                        snprintf(msg, sizeof(msg),
+                            "Leonida Hustle Linked to GTA VI (PID %u)!\nHold L1+R1 + D-Pad Up/Right/Left/Down",
+                            game_pid);
                         Ps5Notify(msg);
                     }
-                } else if (combo && (just & PAD_DOWN)) {
-                    char msg[256];
-                    snprintf(msg, sizeof(msg),
-                        "%s (%d XP) | Heat %d/5\nClean: $%d | Dirty: $%d | Raw: %d | Packed: %d | Dealers: %d",
-                        RankName(g_Biz.rank), g_Biz.xp, g_Biz.heat,
-                        g_Biz.clean_cash, g_Biz.dirty_cash, g_Biz.raw_units, g_Biz.packed_units, g_Biz.dealers);
-                    Ps5Notify(msg);
                 }
             }
+            continue;
+        }
+
+        uint32_t b = ReadLiveButtons(game_pid, pad_addr);
+        uint32_t just = b & ~prev_buttons;
+        prev_buttons = b;
+
+        bool combo = ((b & PAD_L1) && (b & PAD_R1));
+        if (combo && (just & PAD_UP)) {
+            tab = (tab + 1) % 6;
+            ShowTabBanner(tab);
+        } else if (combo && (just & PAD_RIGHT)) {
+            ExecuteTabAction(tab);
+        } else if (combo && (just & PAD_LEFT)) {
+            if (g_Biz.dealers <= 0) {
+                Ps5Notify("Hire a Street Dealer first (Tab 4).");
+            } else if (g_Biz.packed_units < 5) {
+                Ps5Notify("Need at least 5 packed units in inventory.");
+            } else {
+                g_Biz.packed_units -= 5;
+                g_Biz.dealer_stock += 5;
+                SaveBusiness();
+                char msg[192];
+                snprintf(msg, sizeof(msg), "Supplied 5 packs to Dealers (Dealer Stock: %d)", g_Biz.dealer_stock);
+                Ps5Notify(msg);
+            }
+        } else if (combo && (just & PAD_DOWN)) {
+            char msg[256];
+            snprintf(msg, sizeof(msg),
+                "%s (%d XP) | Heat %d/5\nClean: $%d | Dirty: $%d | Raw: %d | Packed: %d | Dealers: %d",
+                RankName(g_Biz.rank), g_Biz.xp, g_Biz.heat,
+                g_Biz.clean_cash, g_Biz.dirty_cash, g_Biz.raw_units, g_Biz.packed_units, g_Biz.dealers);
+            Ps5Notify(msg);
         }
 
         // Autonomous Street Dealer sales every 60 seconds
-        if (tick % 1200 == 0 && g_Biz.dealers > 0 && g_Biz.dealer_stock > 0) {
+        if (tick % 1500 == 0 && g_Biz.dealers > 0 && g_Biz.dealer_stock > 0) {
             int sold = (g_Biz.dealers < g_Biz.dealer_stock) ? g_Biz.dealers : g_Biz.dealer_stock;
             int tier = TierForRank(g_Biz.rank);
             int net = (sold * UnitSellPrice(tier) * 80) / 100;
