@@ -1,15 +1,12 @@
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
-
-extern "C" {
-    int sceKernelSendNotificationRequest(int device, void* req, size_t size, int blocking);
-}
 
 struct OrbisNotificationRequest {
     int type;
@@ -30,22 +27,21 @@ struct OrbisNotificationRequest {
 };
 
 static void Ps5Notify(const char* text) {
-    OrbisNotificationRequest req{};
-    req.type = 0;
-    req.useIconImageUri = 0;
-    std::snprintf(req.message, sizeof(req.message), "%s", text);
-    sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
+    OrbisNotificationRequest req;
+    memset(&req, 0, sizeof(req));
+    snprintf(req.message, sizeof(req.message), "%s", text);
+    int fd = open("/dev/notification0", O_WRONLY);
+    if (fd >= 0) {
+        write(fd, &req, sizeof(req));
+        close(fd);
+    }
 }
 
-// ============================================================================
-// Standalone Leonida Hustle Save State (/data/leonida_hustle/save.ini)
-// 100% Isolated from Jason & Lucia's GTA VI Story Mode Saves
-// ============================================================================
 struct BusinessState {
     int clean_cash = 1500;
     int dirty_cash = 0;
     int xp = 0;
-    int rank = 1; // 1: Corner Runner -> 5: Cartel Boss
+    int rank = 1;
     int raw_units = 0;
     int packed_units = 0;
     int quality = 65;
@@ -59,41 +55,41 @@ static const char* SAVE_FILE = "/data/leonida_hustle/save.ini";
 
 static void SaveBusiness() {
     mkdir(SAVE_DIR, 0777);
-    FILE* f = std::fopen(SAVE_FILE, "w");
+    FILE* f = fopen(SAVE_FILE, "w");
     if (!f) return;
-    std::fprintf(f, "clean_cash=%d\ndirty_cash=%d\nxp=%d\nrank=%d\nraw_units=%d\npacked_units=%d\nquality=%d\ndealers=%d\nheat=%d\n",
+    fprintf(f, "clean_cash=%d\ndirty_cash=%d\nxp=%d\nrank=%d\nraw_units=%d\npacked_units=%d\nquality=%d\ndealers=%d\nheat=%d\n",
         g_Biz.clean_cash, g_Biz.dirty_cash, g_Biz.xp, g_Biz.rank,
         g_Biz.raw_units, g_Biz.packed_units, g_Biz.quality, g_Biz.dealers, g_Biz.heat);
-    std::fclose(f);
+    fclose(f);
 }
 
 static void LoadBusiness() {
-    FILE* f = std::fopen(SAVE_FILE, "r");
+    FILE* f = fopen(SAVE_FILE, "r");
     if (!f) { SaveBusiness(); return; }
     char line[128];
-    while (std::fgets(line, sizeof(line), f)) {
-        std::sscanf(line, "clean_cash=%d", &g_Biz.clean_cash);
-        std::sscanf(line, "dirty_cash=%d", &g_Biz.dirty_cash);
-        std::sscanf(line, "xp=%d", &g_Biz.xp);
-        std::sscanf(line, "rank=%d", &g_Biz.rank);
-        std::sscanf(line, "raw_units=%d", &g_Biz.raw_units);
-        std::sscanf(line, "packed_units=%d", &g_Biz.packed_units);
-        std::sscanf(line, "quality=%d", &g_Biz.quality);
-        std::sscanf(line, "dealers=%d", &g_Biz.dealers);
-        std::sscanf(line, "heat=%d", &g_Biz.heat);
+    while (fgets(line, sizeof(line), f)) {
+        sscanf(line, "clean_cash=%d", &g_Biz.clean_cash);
+        sscanf(line, "dirty_cash=%d", &g_Biz.dirty_cash);
+        sscanf(line, "xp=%d", &g_Biz.xp);
+        sscanf(line, "rank=%d", &g_Biz.rank);
+        sscanf(line, "raw_units=%d", &g_Biz.raw_units);
+        sscanf(line, "packed_units=%d", &g_Biz.packed_units);
+        sscanf(line, "quality=%d", &g_Biz.quality);
+        sscanf(line, "dealers=%d", &g_Biz.dealers);
+        sscanf(line, "heat=%d", &g_Biz.heat);
     }
-    std::fclose(f);
+    fclose(f);
 }
 
-// Check if ps5debug NG (port 2812) is reachable locally on PS5
 static bool CheckPs5DebugLocal() {
     int sock = socket(AF_INET, SOCK_STREAM, 0);
     if (sock < 0) return false;
-    sockaddr_in addr{};
+    sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
     addr.sin_port = htons(2812);
     inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
-    bool ok = (connect(sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
+    bool ok = (connect(sock, (sockaddr*)&addr, sizeof(addr)) == 0);
     close(sock);
     return ok;
 }
@@ -103,15 +99,14 @@ int main() {
     bool dbg_ok = CheckPs5DebugLocal();
 
     char banner[256];
-    std::snprintf(banner, sizeof(banner),
+    snprintf(banner, sizeof(banner),
         "Leonida Hustle Native PS5 ELF Online!\nClean: $%d | Dirty: $%d | Rank: %d | ps5debug: %s",
         g_Biz.clean_cash, g_Biz.dirty_cash, g_Biz.rank, dbg_ok ? "Connected" : "Waiting");
     Ps5Notify(banner);
 
-    // Background daemon loop (stays alive alongside Leonida Menu without colliding on 0x9200000000)
     int tick = 0;
     while (true) {
-        usleep(250000); // 250ms
+        usleep(250000);
         tick++;
         if (tick % 240 == 0 && g_Biz.dealers > 0 && g_Biz.packed_units > 0) {
             int sold = (g_Biz.dealers < g_Biz.packed_units) ? g_Biz.dealers : g_Biz.packed_units;
@@ -122,7 +117,7 @@ int main() {
             SaveBusiness();
 
             char msg[192];
-            std::snprintf(msg, sizeof(msg), "Leonida Hustle: Dealers moved %d packs (+$%d Dirty Cash)", sold, earned);
+            snprintf(msg, sizeof(msg), "Leonida Hustle: Dealers moved %d packs (+$%d Dirty Cash)", sold, earned);
             Ps5Notify(msg);
         }
     }
