@@ -9,14 +9,50 @@
 // ============================================================================
 // VIModLoader / GoodLoader ABI Exports (Verified from native_bridge.h / pc_text.cpp)
 // ============================================================================
-extern "C" {
-    __declspec(dllimport) void scriptRegister(HMODULE module, void(*LP_SCRIPT_MAIN)());
-    __declspec(dllimport) void scriptUnregister(HMODULE module);
-    __declspec(dllimport) void scriptWait(DWORD time);
-    __declspec(dllimport) void nativeInit(uint64_t hash);
-    __declspec(dllimport) void nativePush64(uint64_t val);
-    __declspec(dllimport) uint64_t* nativeCall();
+using fn_scriptRegister = void(*)(HMODULE, void(*)());
+using fn_scriptUnregister = void(*)(HMODULE);
+using fn_scriptWait = void(*)(DWORD);
+using fn_nativeInit = void(*)(uint64_t);
+using fn_nativePush64 = void(*)(uint64_t);
+using fn_nativeCall = uint64_t*(*)();
+
+static fn_scriptRegister p_scriptRegister = nullptr;
+static fn_scriptUnregister p_scriptUnregister = nullptr;
+static fn_scriptWait p_scriptWait = nullptr;
+static fn_nativeInit p_nativeInit = nullptr;
+static fn_nativePush64 p_nativePush64 = nullptr;
+static fn_nativeCall p_nativeCall = nullptr;
+
+static bool ResolveLoaderABI() {
+    const char* candidates[] = { nullptr, "ScriptHookV.dll", "VIModLoader.dll", "GoodLoader.dll", "LeonidaLoader.dll" };
+    for (const char* mod : candidates) {
+        HMODULE h = GetModuleHandleA(mod);
+        if (!h) continue;
+        auto sr = reinterpret_cast<fn_scriptRegister>(GetProcAddress(h, "scriptRegister"));
+        auto ni = reinterpret_cast<fn_nativeInit>(GetProcAddress(h, "nativeInit"));
+        auto np = reinterpret_cast<fn_nativePush64>(GetProcAddress(h, "nativePush64"));
+        auto nc = reinterpret_cast<fn_nativeCall>(GetProcAddress(h, "nativeCall"));
+        auto sw = reinterpret_cast<fn_scriptWait>(GetProcAddress(h, "scriptWait"));
+        auto su = reinterpret_cast<fn_scriptUnregister>(GetProcAddress(h, "scriptUnregister"));
+        if (sr && ni && np && nc && sw) {
+            p_scriptRegister = sr;
+            p_scriptUnregister = su;
+            p_scriptWait = sw;
+            p_nativeInit = ni;
+            p_nativePush64 = np;
+            p_nativeCall = nc;
+            return true;
+        }
+    }
+    return false;
 }
+
+static inline void scriptRegister(HMODULE m, void(*fn)()) { if (p_scriptRegister) p_scriptRegister(m, fn); }
+static inline void scriptUnregister(HMODULE m) { if (p_scriptUnregister) p_scriptUnregister(m); }
+static inline void scriptWait(DWORD t) { if (p_scriptWait) p_scriptWait(t); else Sleep(t ? t : 1); }
+static inline void nativeInit(uint64_t h) { if (p_nativeInit) p_nativeInit(h); }
+static inline void nativePush64(uint64_t v) { if (p_nativePush64) p_nativePush64(v); }
+static inline uint64_t* nativeCall() { return p_nativeCall ? p_nativeCall() : nullptr; }
 
 template <typename T>
 static inline uint64_t NativeArg(T v) {
@@ -560,7 +596,7 @@ static void ScriptMain() {
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID lpReserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(hModule);
-        scriptRegister(hModule, ScriptMain);
+        if (ResolveLoaderABI()) scriptRegister(hModule, ScriptMain);
     } else if (reason == DLL_PROCESS_DETACH) {
         ClearTaskBlip();
         SaveHustleData();
