@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdbool.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -27,7 +28,7 @@ struct OrbisNotificationRequest {
 };
 
 static void Ps5Notify(const char* text) {
-    OrbisNotificationRequest req;
+    struct OrbisNotificationRequest req;
     memset(&req, 0, sizeof(req));
     snprintf(req.message, sizeof(req.message), "%s", text);
     int fd = open("/dev/notification0", O_WRONLY);
@@ -38,22 +39,22 @@ static void Ps5Notify(const char* text) {
 }
 
 struct BusinessState {
-    int clean_cash = 1500;
-    int dirty_cash = 0;
-    int xp = 0;
-    int rank = 1;
-    int raw_units = 0;
-    int packed_units = 0;
-    int quality = 65;
-    int dealers = 0;
-    int heat = 0;
+    int clean_cash;
+    int dirty_cash;
+    int xp;
+    int rank;
+    int raw_units;
+    int packed_units;
+    int quality;
+    int dealers;
+    int heat;
 };
 
-static BusinessState g_Biz;
+static struct BusinessState g_Biz = { 1500, 0, 0, 1, 0, 0, 65, 0, 0 };
 static const char* SAVE_DIR = "/data/leonida_hustle";
 static const char* SAVE_FILE = "/data/leonida_hustle/save.ini";
 
-static void SaveBusiness() {
+static void SaveBusiness(void) {
     mkdir(SAVE_DIR, 0777);
     FILE* f = fopen(SAVE_FILE, "w");
     if (!f) return;
@@ -63,7 +64,7 @@ static void SaveBusiness() {
     fclose(f);
 }
 
-static void LoadBusiness() {
+static void LoadBusiness(void) {
     FILE* f = fopen(SAVE_FILE, "r");
     if (!f) { SaveBusiness(); return; }
     char line[128];
@@ -81,20 +82,20 @@ static void LoadBusiness() {
     fclose(f);
 }
 
-static bool CheckPs5DebugLocal() {
+static bool CheckPs5DebugLocal(void) {
     int sock = socket(AF_INET, SOCK_STREAM, 0);
     if (sock < 0) return false;
-    sockaddr_in addr;
+    struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
     addr.sin_port = htons(2812);
     inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
-    bool ok = (connect(sock, (sockaddr*)&addr, sizeof(addr)) == 0);
+    bool ok = (connect(sock, (struct sockaddr*)&addr, sizeof(addr)) == 0);
     close(sock);
     return ok;
 }
 
-int main() {
+int main(void) {
     LoadBusiness();
     bool dbg_ok = CheckPs5DebugLocal();
 
