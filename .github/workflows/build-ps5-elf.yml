@@ -33,7 +33,10 @@ jobs:
 
       - name: Compile LeonidaHustle.elf
         run: |
-          prospero-clang++ -O2 -std=c++17 mods/LeonidaHustle_elf.cpp -o LeonidaHustle.elf -lScePad -lkernel
+          ls -la "$PS5_PAYLOAD_SDK/bin"
+          CXX=$(find "$PS5_PAYLOAD_SDK/bin" -name "*clang++*" | head -n 1)
+          echo "Using compiler: $CXX"
+          "$CXX" -O2 -std=c++17 mods/LeonidaHustle_elf.cpp -o LeonidaHustle.elf -lScePad -lkernel
 
       - name: Upload LeonidaHustle.elf Artifact
         uses: actions/upload-artifact@v4
