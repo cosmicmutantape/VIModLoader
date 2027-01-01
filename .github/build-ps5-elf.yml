@@ -1,0 +1,42 @@
+name: Build Native PS5 ELF (FW 14.42)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-elf:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout VIModLoader
+        uses: actions/checkout@v4
+
+      - name: Checkout ps5-payload-dev/sdk (FW 14.42)
+        uses: actions/checkout@v4
+        with:
+          repository: ps5-payload-dev/sdk
+          path: sdk_src
+
+      - name: Install Clang, LLD & CMake
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm cmake make
+
+      - name: Build & Install ps5-payload-dev SDK
+        run: |
+          cmake -B sdk_build -S sdk_src -DCMAKE_INSTALL_PREFIX=$GITHUB_WORKSPACE/ps5sdk
+          cmake --build sdk_build -j$(nproc)
+          cmake --install sdk_build
+          SDK_BIN=$(find $GITHUB_WORKSPACE/ps5sdk -name "prospero-clang++" -exec dirname {} \; | head -n 1)
+          echo "$SDK_BIN" >> $GITHUB_PATH
+
+      - name: Compile LeonidaHustle.elf
+        run: |
+          prospero-clang++ -O2 -std=c++17 mods/LeonidaHustle_elf.cpp -o LeonidaHustle.elf -lScePad -lkernel
+
+      - name: Upload LeonidaHustle.elf Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LeonidaHustle-PS5-ELF
+          path: LeonidaHustle.elf
