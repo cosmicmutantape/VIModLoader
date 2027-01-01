@@ -466,7 +466,7 @@ static void ScriptMain() {
         if (g_ActiveTask != TASK_NONE && Dist3D(p, g_TaskCoord) < 12.0f) {
             if (g_ActiveTask == TASK_SUPPLIER_DROP) {
                 ShowHelpPrompt("Press ~INPUT_CONTEXT~ (D-Pad Right) to collect Supplier Dead-Drop.");
-                if (Invoke<bool>(Natives::IS_CONTROL_JUST_PRESSED, 0, 51)) {
+                if (Invoke<bool>(Natives::IS_CONTROL_JUST_PRESSED, 0, 0xCE)) {
                     g_State.clean_business_cash -= g_TaskPayout;
                     g_State.total_expenses += g_TaskPayout;
                     g_State.raw_flower_units += g_TaskUnits;
@@ -480,7 +480,7 @@ static void ScriptMain() {
                 }
             } else if (g_ActiveTask == TASK_CUSTOMER_MEET) {
                 ShowHelpPrompt("Press ~INPUT_CONTEXT~ (D-Pad Right) to complete Customer Handoff.");
-                if (Invoke<bool>(Natives::IS_CONTROL_JUST_PRESSED, 0, 51)) {
+                if (Invoke<bool>(Natives::IS_CONTROL_JUST_PRESSED, 0, 0xCE)) {
                     g_State.packed_baggies -= g_TaskUnits;
                     g_State.dirty_cash += g_TaskPayout;
                     g_State.total_revenue += g_TaskPayout;
@@ -497,7 +497,7 @@ static void ScriptMain() {
                 }
             } else if (g_ActiveTask == TASK_STICKUP_AMBUSH) {
                 ShowHelpPrompt("AMBUSH! Fake buyer tried to stick you up! Press ~INPUT_CONTEXT~ to fight back & escape.");
-                if (Invoke<bool>(Natives::IS_CONTROL_JUST_PRESSED, 0, 51)) {
+                if (Invoke<bool>(Natives::IS_CONTROL_JUST_PRESSED, 0, 0xCE)) {
                     int lost = (g_State.packed_baggies > 1) ? 1 : 0;
                     g_State.packed_baggies -= lost;
                     g_State.police_attention += 1;
@@ -509,7 +509,7 @@ static void ScriptMain() {
                 }
             } else if (g_ActiveTask == TASK_DIRTY_COP_SHAKEDOWN) {
                 ShowHelpPrompt("DIRTY COP SHAKEDOWN! Press ~INPUT_CONTEXT~ to pay 30% hush cut or flee for Wanted Heat.");
-                if (Invoke<bool>(Natives::IS_CONTROL_JUST_PRESSED, 0, 51)) {
+                if (Invoke<bool>(Natives::IS_CONTROL_JUST_PRESSED, 0, 0xCE)) {
                     int bribe = (g_State.dirty_cash * 30) / 100;
                     g_State.dirty_cash -= bribe;
                     g_State.total_expenses += bribe;
@@ -525,7 +525,7 @@ static void ScriptMain() {
         // Check proximity to Player's Independent Trap House Workstation
         if (g_State.has_trap_house && Dist3D(p, g_State.trap_house_pos) < 6.0f) {
             ShowHelpPrompt("Trap House Workstation: ~INPUT_CONTEXT~ (D-Pad Right) Mix & Pack | ~INPUT_DETONATE~ (D-Pad Left) Launder Dirty Cash.");
-            if (Invoke<bool>(Natives::IS_CONTROL_JUST_PRESSED, 0, 51)) {
+            if (Invoke<bool>(Natives::IS_CONTROL_JUST_PRESSED, 0, 0xCE)) {
                 if (g_State.raw_flower_units >= 2) {
                     int batch = (g_State.raw_flower_units >= 5) ? 5 : g_State.raw_flower_units;
                     g_State.raw_flower_units -= batch;
@@ -543,7 +543,7 @@ static void ScriptMain() {
                 } else {
                     SendPhoneSMS("Trap House Lab", "Low Raw Stock", "Need at least 2 raw units to mix a batch. Contact your Supplier.");
                 }
-            } else if (Invoke<bool>(Natives::IS_CONTROL_JUST_PRESSED, 0, 47)) {
+            } else if (Invoke<bool>(Natives::IS_CONTROL_JUST_PRESSED, 0, 0xCD)) {
                 if (g_State.dirty_cash > 0) {
                     int fee = (g_State.dirty_cash * 15) / 100;
                     int clean = g_State.dirty_cash - fee;
@@ -560,25 +560,25 @@ static void ScriptMain() {
         }
 
         // Controller Chord Triggers (L1 Held = Control 37)
-        bool l1_held = Invoke<bool>(Natives::IS_CONTROL_PRESSED, 0, 37);
+        bool l1_held = Invoke<bool>(Natives::IS_CONTROL_PRESSED, 0, 0xC8);
         if (l1_held) {
             // L1 + D-Pad Left (Control 174): Order Supplier Dead-Drop
-            if (Invoke<bool>(Natives::IS_CONTROL_JUST_PRESSED, 0, 174)) {
+            if (Invoke<bool>(Natives::IS_CONTROL_JUST_PRESSED, 0, 0xCD)) {
                 RequestSupplierDrop();
             }
             // L1 + D-Pad Right (Control 175): Accept Customer Meet
-            else if (Invoke<bool>(Natives::IS_CONTROL_JUST_PRESSED, 0, 175)) {
+            else if (Invoke<bool>(Natives::IS_CONTROL_JUST_PRESSED, 0, 0xCE)) {
                 RequestCustomerMeet();
             }
             // L1 + D-Pad Up (Control 172): Claim/Set Independent Trap House Location
-            else if (Invoke<bool>(Natives::IS_CONTROL_JUST_PRESSED, 0, 172)) {
+            else if (Invoke<bool>(Natives::IS_CONTROL_JUST_PRESSED, 0, 0xCB)) {
                 g_State.has_trap_house = true;
                 g_State.trap_house_pos = p;
                 SaveHustleData();
                 SendPhoneSMS("Property Ledger", "Trap House Established", "Independent stash & mixing lab registered here. Story safehouses untouched.");
             }
             // L1 + D-Pad Down (Control 173): Check Business Ledger & Status
-            else if (Invoke<bool>(Natives::IS_CONTROL_JUST_PRESSED, 0, 173)) {
+            else if (Invoke<bool>(Natives::IS_CONTROL_JUST_PRESSED, 0, 0xCC)) {
                 char status[220];
                 std::snprintf(status, sizeof(status),
                     "Rank: %s (%d XP) | Clean: $%d | Dirty: $%d | Raw: %d | Packed: %d | Qual: %d%% | Heat: %d/5",
