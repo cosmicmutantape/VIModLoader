@@ -35,7 +35,7 @@ jobs:
         run: |
           CXX=$(find "$PS5_PAYLOAD_SDK" -name "*clang++*" | head -n 1)
           echo "Using compiler: $CXX"
-          "$CXX" -O2 -std=c++17 mods/LeonidaHustle_elf.cpp -o LeonidaHustle.elf -lScePad -lkernel
+          "$CXX" -O2 -std=c++17 mods/LeonidaHustle_elf.cpp -o LeonidaHustle.elf
 
       - name: Upload LeonidaHustle.elf Artifact
         uses: actions/upload-artifact@v4
