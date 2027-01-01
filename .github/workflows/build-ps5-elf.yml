@@ -31,10 +31,9 @@ jobs:
           echo "PS5_PAYLOAD_SDK=$PS5_PAYLOAD_SDK" >> $GITHUB_ENV
           echo "$PS5_PAYLOAD_SDK/bin" >> $GITHUB_PATH
 
-      - name: Compile LeonidaHustle.elf (Official SDK Flags)
+      - name: Compile LeonidaHustle.elf (Official SDK C Compiler)
         run: |
-          cat sdk_src/samples/hello_world/Makefile || true
-          "$PS5_PAYLOAD_SDK/bin/prospero-clang++" -O2 -std=c++17 mods/LeonidaHustle_elf.cpp -o LeonidaHustle.elf -lkernel_web
+          "$PS5_PAYLOAD_SDK/bin/prospero-clang" -x c -O2 mods/LeonidaHustle_elf.cpp -o LeonidaHustle.elf
 
       - name: Upload LeonidaHustle.elf Artifact
         uses: actions/upload-artifact@v4
