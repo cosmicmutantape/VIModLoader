@@ -16,7 +16,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ps5-payload-dev/sdk
-          path: /tmp/sdk_src
+          path: sdk_src
 
       - name: Install Clang, LLD & CMake
         run: |
@@ -25,10 +25,10 @@ jobs:
 
       - name: Build & Install ps5-payload-dev SDK
         run: |
-          cmake -B /tmp/sdk_build -S /tmp/sdk_src -DCMAKE_INSTALL_PREFIX=/tmp/ps5sdk
-          cmake --build /tmp/sdk_build -j$(nproc)
-          cmake --install /tmp/sdk_build
-          SDK_BIN=$(find /tmp/ps5sdk -name "prospero-clang++" -exec dirname {} \; | head -n 1)
+          cmake -B sdk_build -S sdk_src -DCMAKE_INSTALL_PREFIX=$GITHUB_WORKSPACE/ps5sdk
+          cmake --build sdk_build -j$(nproc)
+          cmake --install sdk_build
+          SDK_BIN=$(find $GITHUB_WORKSPACE/ps5sdk -name "prospero-clang++" -exec dirname {} \; | head -n 1)
           echo "$SDK_BIN" >> $GITHUB_PATH
 
       - name: Compile LeonidaHustle.elf
