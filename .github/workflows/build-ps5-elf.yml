@@ -2,9 +2,7 @@ name: Build Native PS5 ELF (FW 14.42)
 
 on:
   push:
-    paths:
-      - 'mods/LeonidaHustle_elf.cpp'
-      - '.github/workflows/build-ps5-elf.yml'
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
@@ -22,14 +20,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          URL=$(curl -sL -H "Authorization: Bearer $GH_TOKEN" https://github.com | jq -r '.assets[] | select(.name | endswith(".zip") or endswith(".tar.gz")) | .browser_download_url' | head -n 1)
+          URL=$(curl -sL -H "Authorization: Bearer $GH_TOKEN" "https://github.com" | jq -r '.assets[] | select(.name | endswith(".zip") or endswith(".tar.gz")) | .browser_download_url' | head -n 1)
           echo "SDK URL: $URL"
           if [ -n "$URL" ] && [ "$URL" != "null" ]; then
             curl -sL "$URL" -o sdk_archive
             mkdir -p /tmp/ps5sdk
             if [[ "$URL" == *.zip ]]; then unzip -q sdk_archive -d /tmp/ps5sdk; else tar -xzf sdk_archive -C /tmp/ps5sdk; fi
           else
-            git clone --depth 1 https://github.com /tmp/sdk_src
+            git clone --depth 1 "https://github.com" /tmp/sdk_src
             cmake -B /tmp/sdk_build -S /tmp/sdk_src -DCMAKE_INSTALL_PREFIX=/tmp/ps5sdk
             cmake --build /tmp/sdk_build -j$(nproc)
             cmake --install /tmp/sdk_build
